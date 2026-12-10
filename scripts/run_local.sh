@@ -21,7 +21,7 @@ fi
 # Logins live outside the repo. First run creates a 'local' login; its token goes into the Keychain.
 CFG="${MCP_LOCAL_CONFIG_DIR:-${HOME}/.config/trazmo-odoo-mcp}"; mkdir -p "$CFG"; chmod 700 "$CFG"; FILE="$CFG/principals.json"
 if [ ! -s "$FILE" ]; then
-  TOKEN="$("$PY" -m trazmo_odoo_mcp.principals_cli add local --tools '*,ledger,hr' --companies '*' --file "$FILE" 2>/dev/null)"
+  TOKEN="$("$PY" -m trazmo_odoo_mcp.principals_cli add local --tools '*,ledger,hr,deals' --companies '*' --file "$FILE" 2>/dev/null)"
   security add-generic-password -U -s trazmo-odoo-mcp -a local-token -w "$TOKEN"; unset TOKEN
   chmod 600 "$FILE"; echo "Created 'local' login (token stored in Keychain as trazmo-odoo-mcp / local-token)." >&2
 fi

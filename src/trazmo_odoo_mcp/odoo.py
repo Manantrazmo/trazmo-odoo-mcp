@@ -38,13 +38,15 @@ class OdooError(Exception):
 class ModelSpec:
     fields: frozenset
     company_field: str | None = None  # None => model is not company-scoped
+    fixed_domain: tuple = ()  # leaves ANDed onto every query (like company scoping)
+    probe_write: bool = True  # include in the start-up write-access probe
 
 
-def _m(fields: str, company_field: str | None = None) -> ModelSpec:
+def _m(fields: str, company_field: str | None = None, fixed_domain: tuple = (), probe_write: bool = True) -> ModelSpec:
     fs = set(fields.split())
     if company_field:
         fs.add(company_field)
-    return ModelSpec(frozenset(fs), company_field)
+    return ModelSpec(frozenset(fs), company_field, fixed_domain, probe_write)
 
 
 MODELS: dict[str, ModelSpec] = {
@@ -59,8 +61,16 @@ MODELS: dict[str, ModelSpec] = {
     "account.journal": _m("id name type default_account_id currency_id active", "company_id"),
     "res.partner": _m("id name is_company parent_id"),
     "res.company": _m("id name currency_id"),
-    "crm.lead": _m("id stage_id expected_revenue probability active type create_date date_open day_open "
-                   "date_closed source_id medium_id campaign_id lost_reason_id user_id", "company_id"),
+    # Deal fields: title and the lead's own company-name field, never email_from/phone/mobile/contact_name.
+    "crm.lead": _m("id name partner_id partner_name stage_id expected_revenue probability active type create_date "
+                   "write_date date_open day_open date_closed date_deadline date_last_stage_update team_id "
+                   "activity_date_deadline activity_summary source_id medium_id campaign_id lost_reason_id user_id",
+                   "company_id"),
+    # Chatter on deals only: the fixed leaf pins every query to crm.lead records (res_id comes from a
+    # company-scoped crm.lead read). No author/email fields. Not in the write probe: every internal Odoo user
+    # has ACL write on mail.message (record rules limit it to their own), so it says nothing about the user.
+    "mail.message": _m("id model res_id date message_type body", None,
+                       (("model", "=", "crm.lead"),), probe_write=False),
     "sale.order": _m("id state amount_total", "company_id"),
     "hr.employee": _m("id department_id active", "company_id"),
     "hr.leave": _m("id state employee_id employee_id.company_id", "employee_id.company_id"),
@@ -194,11 +204,12 @@ class OdooClient:
         if os.environ.get("ODOO_ALLOW_WRITABLE_USER") == "1":
             self._credential_ok = True
             return
-        writable = [m for m in MODELS
+        probed = [m for m, spec in MODELS.items() if spec.probe_write]
+        writable = [m for m in probed
                     if self._execute(m, "check_access_rights", ["write"], {"raise_exception": False})]
         if writable:
             self._credential_refusal = (
-                f"Refusing to run: the Odoo user can write to {len(writable)} of {len(MODELS)} models "
+                f"Refusing to run: the Odoo user can write to {len(writable)} of {len(probed)} models "
                 f"(e.g. {writable[0]}). Use a read-only Odoo user, or set ODOO_ALLOW_WRITABLE_USER=1 to "
                 "acknowledge. This server never writes either way.")
             raise OdooError(self._credential_refusal)
@@ -234,6 +245,7 @@ class OdooClient:
         _check_domain(spec, model, domain)
         if company_id is not None and spec.company_field:
             domain = [(spec.company_field, "=", company_id)] + domain
+        domain = list(spec.fixed_domain) + domain
         ctx = {"allowed_company_ids": [company_id]} if company_id is not None else {}
         ctx["lang"] = "en_US"
         if model == "res.partner":

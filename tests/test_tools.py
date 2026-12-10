@@ -1,5 +1,7 @@
 from datetime import date
 
+import pytest
+
 from conftest import TODAY, gb
 from trazmo_odoo_mcp import tools as T
 
@@ -237,12 +239,119 @@ def test_lead_response_time(client, fake):
 
 def test_lead_tools_never_read_contact_fields():
     from trazmo_odoo_mcp.odoo import MODELS
-    assert not {"email_from", "phone", "mobile", "contact_name", "partner_name", "description", "name"} & MODELS["crm.lead"].fields
+    contact = {"email_from", "email_normalized", "phone", "mobile", "phone_sanitized", "contact_name", "description",
+               "street", "website"}
+    assert not contact & MODELS["crm.lead"].fields
+    assert not {"author_id", "email_from", "reply_to", "partner_ids", "attachment_ids"} & MODELS["mail.message"].fields
+
+
+# ---- deals --------------------------------------------------------------------
+LEAD = {"id": 11, "name": "Acme fleet financing", "type": "opportunity", "partner_id": [5, "Zed Contact"],
+        "partner_name": False, "stage_id": [2, "Proposal"], "expected_revenue": 150000.456, "probability": 40.0,
+        "user_id": [3, "Rep One"], "team_id": [1, "Sales"], "date_deadline": "2026-12-01",
+        "create_date": "2026-09-01 08:00:00", "date_last_stage_update": "2026-10-20 21:00:00",
+        "write_date": "2026-10-25 10:00:00", "activity_date_deadline": "2026-11-12",
+        "activity_summary": "Send revised terms", "active": True, "lost_reason_id": False}
+PEOPLE = [{"id": 1, "name": "Acme Ltd", "is_company": True, "parent_id": False},
+          {"id": 5, "name": "Zed Contact", "is_company": False, "parent_id": [1, "Acme Ltd"]},
+          {"id": 6, "name": "Solo Buyer", "is_company": False, "parent_id": False}]
+
+
+def _deal_routes(fake, leads, last=None, msgs=()):
+    fake.on(M("crm.lead", "search_read"), leads)
+    fake.on(M("res.partner", "search_read"), lambda m, meth, a, kw: [p for p in PEOPLE if p["id"] in a[0][0][2]])
+    fake.on(gb("mail.message", "res_id"), [{"res_id": k, "__count": 1, "date": v} for k, v in (last or {}).items()])
+    fake.on(M("mail.message", "search_read"), list(msgs))
+
+
+def test_list_deals_fields_and_staleness(client, fake):
+    lost = {**LEAD, "id": 12, "name": "Solo deal", "partner_id": [6, "Solo Buyer"], "active": False,
+            "probability": 0.0, "lost_reason_id": [1, "Too expensive"], "activity_date_deadline": False,
+            "activity_summary": False, "date_last_stage_update": False, "create_date": "2026-11-01 00:00:00"}
+    named = {**LEAD, "id": 13, "partner_id": False, "partner_name": "Beta Corp"}
+    _deal_routes(fake, [LEAD, lost, named], last={11: "2026-11-02 20:30:00"})
+    r = T.list_deals(client, 2, TODAY, include_lost=True)
+    assert r["currency"] == "USD" and r["count"] == 3 and r["has_more"] is False
+    d = {x["id"]: x for x in r["deals"]}
+    a = d[11]
+    assert a["account"] == "Acme Ltd" and a["stage"] == "Proposal" and a["expected_revenue"] == 150000.46
+    assert (a["salesperson"], a["team"], a["expected_close"]) == ("Rep One", "Sales", "2026-12-01")
+    assert a["next_activity"] == {"date": "2026-11-12", "summary": "Send revised terms"}
+    # 2026-10-20 21:00 UTC is 2026-10-21 in Karachi; 2026-11-02 20:30 UTC is 2026-11-03
+    assert a["days_in_stage"] == 19 and a["days_since_last_activity"] == 6 and a["last_activity_basis"] == "message"
+    assert a["last_activity_date"] == "2026-11-02 20:30:00" and a["lost"] is False and a["lost_reason"] is None
+    b = d[12]
+    assert b["account"] == "Individual (name withheld)" and b["lost"] is True and b["lost_reason"] == "Too expensive"
+    assert b["next_activity"] is None and b["days_in_stage"] == 8 and b["last_activity_basis"] == "created"
+    assert d[13]["account"] == "Beta Corp"
+    assert [x["id"] for x in r["deals"]] == [13, 12, 11]  # stalest first (69, 8, 6 idle days)
+    assert "Solo Buyer" not in str(r) and "Zed Contact" not in str(r)
+
+
+def test_list_deals_domain_scoping_and_limits(client, fake):
+    _deal_routes(fake, [LEAD] * 4)
+    r = T.list_deals(client, 3, TODAY, stage="  Proposal ", limit=3)
+    assert r["count"] == 3 and r["has_more"] is True and "lost" not in r["deals"][0]
+    sr = [c for c in fake.calls if c[0] == "crm.lead"][0]
+    d = sr[2][0]
+    assert d[0] == ("company_id", "=", 3) and ("active", "in", [True, False]) in d
+    assert ("active", "=", True) in d and ("probability", "<", 100) in d and ("active", "=", False) not in d
+    assert ("stage_id", "ilike", "Proposal") in d
+    assert sr[3]["limit"] == 4 and sr[3]["order"] == "write_date asc, id asc"
+    assert not {"email_from", "phone", "mobile", "contact_name"} & set(sr[3]["fields"])
+    mm = [c for c in fake.calls if c[0] == "mail.message"][0]
+    assert mm[1] == "read_group" and mm[2][0][0] == ("model", "=", "crm.lead")
+    assert ("res_id", "in", [11, 11, 11]) in mm[2][0] and mm[3]["context"]["allowed_company_ids"] == [3]
+    assert ("message_type", "in", ["comment", "email", "email_outgoing"]) in mm[2][0]
+    T.list_deals(client, 3, TODAY, limit=10_000)
+    assert [c for c in fake.calls if c[0] == "crm.lead"][-1][3]["limit"] == T.DEAL_MAX_ROWS
+
+
+def test_list_deals_include_lost_domain(client, fake):
+    _deal_routes(fake, [])
+    assert T.list_deals(client, 1, TODAY, include_lost=True)["deals"] == []
+    d = fake.calls[0][2][0]
+    assert "|" in d and ("active", "=", False) in d and ("probability", "=", 0) in d
+    assert not [c for c in fake.calls if c[0] == "mail.message"]  # no deals -> no chatter query
+
+
+def test_get_deal_snippets_plain_redacted_truncated(client, fake):
+    body = ("<p>Hi team,<br>please call me on +92 300 1234567 or mail ali.khan@acme.com</p>"
+            "<div>Terms &amp; pricing attached.</div>")
+    _deal_routes(fake, [LEAD], msgs=[{"date": "2026-11-06 09:00:00", "message_type": "email_outgoing", "body": ""},
+                                     {"date": "2026-11-05 09:00:00", "message_type": "email", "body": body},
+                                     {"date": "2026-11-01 09:00:00", "message_type": "comment",
+                                      "body": "<p>" + "x" * 500 + "</p>"}])
+    r = T.get_deal(client, 2, TODAY, 11)["deal"]
+    m = r["recent_messages"]
+    assert m[0]["text"] == "Hi team, please call me on [phone] or mail [email] Terms & pricing attached."
+    assert len(m[1]["text"]) == T.SNIPPET_CHARS and m[1]["text"].endswith("…")
+    assert len(m) == 2  # the empty sent email is skipped as a snippet but still counts as the last activity
+    assert r["last_activity_date"] == "2026-11-06 09:00:00" and r["days_since_last_activity"] == 3
+    assert "lost" in r and "1234567" not in str(r) and "acme.com" not in str(r)
+    lead_q = [c for c in fake.calls if c[0] == "crm.lead"][0][2][0]
+    assert lead_q[0] == ("company_id", "=", 2) and ("id", "=", 11) in lead_q
+    mq = [c for c in fake.calls if c[0] == "mail.message"][0]
+    assert mq[2][0][0] == ("model", "=", "crm.lead") and ("res_id", "=", 11) in mq[2][0]
+    assert mq[3]["limit"] == T.DEAL_MESSAGE_SCAN and mq[3]["order"] == "date desc, id desc"
+
+
+def test_get_deal_other_company_not_found(client, fake):
+    _deal_routes(fake, [])
+    with pytest.raises(ValueError, match="not found"):
+        T.get_deal(client, 1, TODAY, 11)
+    assert not [c for c in fake.calls if c[0] == "mail.message"]
+
+
+def test_mail_message_pinned_to_crm_lead(client, fake):
+    client.search_read("mail.message", [("model", "=", "res.partner")], ["id"])
+    assert fake.calls[0][2][0][0] == ("model", "=", "crm.lead")  # fixed leaf ANDed in front, cannot be widened
+    from trazmo_odoo_mcp.odoo import ReadOnlyViolation
+    with pytest.raises(ReadOnlyViolation):
+        client.search_read("mail.message", [], ["id", "author_id"])
 
 
 # ---- ledger transactions ----------------------------------------------------
-import pytest  # noqa: E402
-
 AML = lambda m, meth, a, kw: m == "account.move.line"  # noqa: E731
 
 

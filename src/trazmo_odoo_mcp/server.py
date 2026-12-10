@@ -119,6 +119,18 @@ def build_mcp(client: OdooClient, today=_today) -> FastMCP:
         return await run("get_lead_response_time", company_id, T.lead_response_time, client, company_id, today(), days)
 
     @mcp.tool(annotations=READ_ONLY)
+    async def list_deals(company_id: int, stage: str | None = None, include_lost: bool = False,
+                         limit: int = 200) -> dict:
+        """Open CRM deals (leads and opportunities), one row each: title, account (company name), stage, expected revenue, probability, salesperson, team, expected close, created/last stage change/last write dates, last conversation date (comment or email, not notifications), next scheduled activity, days_in_stage and days_since_last_activity. Sorted stalest first; max 500 (has_more). stage filters by stage name; include_lost adds lost deals with lost_reason. No emails, phones or contact names."""
+        return await run("list_deals", company_id, T.list_deals, client, company_id, today(), stage, include_lost,
+                         limit)
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_deal(company_id: int, deal_id: int) -> dict:
+        """One CRM deal (open, won or lost) with the same fields as list_deals plus its last 5 conversation messages that have text, as plain text (~300 chars each; emails and phone numbers redacted), to ground a follow-up."""
+        return await run("get_deal", company_id, T.get_deal, client, company_id, today(), deal_id)
+
+    @mcp.tool(annotations=READ_ONLY)
     async def search_transactions(company_id: int, date_from: str | None = None, date_to: str | None = None,
                                   account_type: str | None = None, journal_type: str | None = None,
                                   account_search: str | None = None, counterparty_search: str | None = None,

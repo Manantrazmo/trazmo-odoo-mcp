@@ -46,7 +46,16 @@ def test_read_only_odoo_user_runs_and_is_probed_once(monkeypatch):
     c.search_read("account.move", [], ["name"])
     c.search_read("account.move", [], ["name"])
     probes = [x for x in c.sent if x[1] == "check_access_rights"]
-    assert len(probes) == len(MODELS) and [m for _, m in c.sent].count("search_read") == 2
+    assert {m for m, _ in probes} == {m for m, spec in MODELS.items() if spec.probe_write}
+    assert len(probes) == len(MODELS) - 1 and [m for _, m in c.sent].count("search_read") == 2
+
+
+def test_mail_message_write_acl_is_not_a_refusal(monkeypatch):
+    # Every internal Odoo user has ACL write on mail.message; that alone must not stop a read-only user.
+    monkeypatch.delenv("ODOO_ALLOW_WRITABLE_USER", raising=False)
+    c = Spy(writable={"mail.message"})
+    c.search_read("account.move", [], ["name"])
+    assert ("mail.message", "check_access_rights") not in c.sent
 
 
 def test_flag_acknowledges_a_writable_user(monkeypatch):

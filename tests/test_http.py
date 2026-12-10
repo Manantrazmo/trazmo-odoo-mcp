@@ -16,14 +16,14 @@ EXPECTED = {"list_companies", "get_invoice_summary", "get_cash_positions", "get_
             "get_ytd_mtd", "get_expense_breakdown", "get_crm_summary", "get_sales_summary", "get_hr_summary",
             "get_project_summary", "get_loan_summary", "get_mailings", "get_social",
             "get_lead_funnel", "get_leads_by_source", "get_lead_response_time",
-            "search_transactions", "get_transaction_totals"}
+            "search_transactions", "get_transaction_totals", "list_deals", "get_deal"}
 
 
 def P(*entries):
     return parse_principals(json.dumps(list(entries)))
 
 
-FULL = {"name": "admin", "token_sha256": hash_token(TOKEN), "tools": ["*", "ledger", "hr"], "companies": "*"}
+FULL = {"name": "admin", "token_sha256": hash_token(TOKEN), "tools": ["*", "ledger", "hr", "deals"], "companies": "*"}
 
 
 def settings(limit=60, extra=()):
