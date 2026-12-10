@@ -12,7 +12,7 @@ from trazmo_odoo_mcp.odoo import OdooClient
 from trazmo_odoo_mcp.server import create_app
 
 ARGS = {"get_cash_flow_by_month": {"months": 3}, "get_expense_breakdown": {"months": 3},
-        "get_transaction_totals": {"group_by": "partner"}}
+        "get_transaction_totals": {"group_by": "partner"}, "get_deal": {"deal_id": 11}}
 
 
 @pytest.fixture
@@ -82,3 +82,16 @@ def test_transactions_over_real_transport_mask_people(stack):
     assert not err and len(out["transactions"]) == 2
     assert {t["counterparty"] for t in out["transactions"]} == {"Acme Supplies Ltd", "Individual (name withheld)"}
     assert "Ali Khan" not in json.dumps(out)
+
+
+def test_deals_over_real_transport(stack):
+    tc, fake = stack
+    err, out = call(tc, "list_deals", company_id=2)
+    assert not err and out["count"] == 1
+    d = out["deals"][0]
+    assert d["account"] == "Acme Supplies Ltd" and d["last_activity_basis"] == "message"
+    err, one = call(tc, "get_deal", company_id=2, deal_id=11)
+    assert not err and one["deal"]["recent_messages"][0]["text"] == "Following up on the proposal, call [phone]."
+    assert "Zed Contact" not in json.dumps([out, one])
+    mm = [c for c in fake.seen if c[0] == "mail.message"]
+    assert mm and all(c[2]["allowed_company_ids"] == [2] for c in mm)

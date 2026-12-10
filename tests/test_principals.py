@@ -38,7 +38,7 @@ def test_tools_list_filtered_per_login(web):
     assert names(web, DIR_TOKEN) == {"list_companies", "get_invoice_summary", "get_cash_positions",
                                      "get_cash_flow_by_month", "get_ytd_mtd", "get_expense_breakdown"}
     assert names(web, HR_TOKEN) == {"list_companies", "get_hr_summary"}
-    assert len(names(web, TOKEN)) == 18
+    assert len(names(web, TOKEN)) == 20
 
 
 def test_director_limited_to_assigned_company(web, fake):
@@ -129,3 +129,10 @@ def test_wildcard_never_grants_ledger_or_hr():
     assert not star.can_tool("get_hr_summary")
     both = parse_principals(json.dumps([{"name": "l", "token_sha256": "2" * 64, "tools": ["*", "ledger", "hr"], "companies": "*"}]))[0]
     assert both.can_tool("search_transactions") and both.can_tool("get_hr_summary") and both.can_tool("get_mailings")
+
+
+def test_deals_group_is_explicit():
+    star = parse_principals(json.dumps([{"name": "s", "token_sha256": "3" * 64, "tools": ["*", "crm", "leads"], "companies": "*"}]))[0]
+    assert not star.can_tool("list_deals") and not star.can_tool("get_deal")
+    bot = parse_principals(json.dumps([{"name": "b", "token_sha256": "4" * 64, "tools": ["deals"], "companies": [1]}]))[0]
+    assert bot.can_tool("list_deals") and bot.can_tool("get_deal") and not bot.can_tool("get_crm_summary")

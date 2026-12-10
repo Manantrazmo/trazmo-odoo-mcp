@@ -20,12 +20,13 @@ TOOL_GROUPS = {
     "crm": ["get_crm_summary", "get_sales_summary"],
     "leads": ["get_lead_funnel", "get_leads_by_source", "get_lead_response_time"],
     "ledger": ["search_transactions", "get_transaction_totals"],  # row-level: grant explicitly
+    "deals": ["list_deals", "get_deal"],  # row-level deals + chatter snippets: grant explicitly
     "hr": ["get_hr_summary"],
     "ops": ["get_project_summary", "get_loan_summary", "get_mailings", "get_social"],
 }
 ALL_TOOLS = frozenset(t for g in TOOL_GROUPS.values() for t in g) | {"list_companies"}
-# Sensitive groups a wildcard never grants: a login gets these only by naming them ("ledger", "hr").
-EXPLICIT_ONLY = frozenset(TOOL_GROUPS["ledger"] + TOOL_GROUPS["hr"])
+# Sensitive groups a wildcard never grants: a login gets these only by naming them ("ledger", "hr", "deals").
+EXPLICIT_ONLY = frozenset(TOOL_GROUPS["ledger"] + TOOL_GROUPS["hr"] + TOOL_GROUPS["deals"])
 # Odoo models with no company field: results are group-wide, so only all-company logins may call these.
 GROUP_WIDE_TOOLS = frozenset({"get_mailings", "get_social"})
 ALWAYS_ALLOWED = frozenset({"list_companies"})  # filtered to the principal's companies

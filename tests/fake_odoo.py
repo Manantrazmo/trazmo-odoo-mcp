@@ -54,6 +54,17 @@ class Fake:
                          "account_id": [30, "600000 Rent"], "partner_id": [1, "Acme Supplies Ltd"], "debit": 700.0, "credit": 0.0},
                         {"id": 2, "date": "2026-10-30", "move_name": "BNK1/2026/0002", "journal_id": [1, "Bank"],
                          "account_id": [30, "600000 Rent"], "partner_id": [2, "Ali Khan"], "debit": 55.0, "credit": 0.0}]
+            if model == "crm.lead":
+                return [{"id": 11, "name": "Fleet financing", "type": "opportunity", "partner_id": [5, "Zed Contact"],
+                         "partner_name": False, "stage_id": [2, "Proposal"], "expected_revenue": 5000.0,
+                         "probability": 40.0, "user_id": [3, "Rep"], "team_id": [1, "Sales"],
+                         "date_deadline": "2026-12-01", "create_date": "2026-09-01 08:00:00",
+                         "date_last_stage_update": "2026-10-01 08:00:00", "write_date": "2026-10-02 08:00:00",
+                         "activity_date_deadline": False, "activity_summary": False, "active": True,
+                         "lost_reason_id": False}]
+            if model == "mail.message":
+                return [{"id": 1, "date": "2026-11-01 08:00:00", "message_type": "email",
+                         "body": "<p>Following up on the proposal, call +92 300 1234567.</p>"}]
             if model == "account.move":
                 return [{"id": 1, "name": "INV/2026/0001", "partner_id": [1, "Acme Supplies Ltd"],
                          "invoice_date_due": "2026-10-01", "amount_residual_signed": 1200.5},
@@ -81,6 +92,7 @@ class Fake:
             "lost_reason_id": [{"lost_reason_id": [1, "Too expensive"], "__count": 2}, {"lost_reason_id": False, "__count": 1}],
             "stage_id": [{"stage_id": [1, "New"], "__count": 4, "expected_revenue": 1000.0}],
             "state": [{"state": "sale", "__count": 3, "amount_total": 90.0}],
+            "res_id": [{"res_id": 11, "__count": 2, "date": "2026-11-01 08:00:00"}],
             "department_id": [{"department_id": [1, "Engineering"], "__count": 5}, {"department_id": False, "__count": 1}],
         }[gb]
         return g

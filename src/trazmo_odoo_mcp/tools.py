@@ -1,6 +1,10 @@
 """Tool logic. Pure functions of (OdooClient, company_id, today); aggregation is server-side."""
 import calendar
-from datetime import date, timedelta
+import html
+import os
+import re
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from .config import COMPANIES
 from .odoo import OdooClient
@@ -354,6 +358,128 @@ def lead_response_time(c: OdooClient, company_id: int, today: date, days: int = 
             "open_unassigned_older_than_2_days": c.search_count(
                 "crm.lead", [("create_date", ">=", since), ("create_date", "<", stale_cut)] + open_unassigned,
                 company_id)}
+
+
+# ---- deals: row-level crm.lead for follow-up (no emails, phones or contact names are ever read) -------
+DEAL_MAX_ROWS = 500
+DEAL_MESSAGES = 5
+DEAL_MESSAGE_SCAN = 20  # newest messages scanned to find DEAL_MESSAGES with text
+SNIPPET_CHARS = 300
+# Customer-facing conversation only; tracking/system notifications are excluded. email_outgoing exists in Odoo 17+.
+CONVERSATION = ("message_type", "in", ["comment", "email", "email_outgoing"])
+DEAL_FIELDS = ["id", "name", "type", "partner_id", "partner_name", "stage_id", "expected_revenue", "probability",
+               "user_id", "team_id", "date_deadline", "create_date", "date_last_stage_update", "write_date",
+               "activity_date_deadline", "activity_summary", "active", "lost_reason_id"]
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_PHONE = re.compile(r"\+?\d[\d\s().-]{7,}\d")
+_TAG = re.compile(r"<[^>]+>")
+_BLOCK = re.compile(r"<\s*(br|/p|/div|/li|/tr|/h\d)\b[^>]*>", re.I)
+
+
+def _local_date(v) -> date | None:
+    """Odoo datetime (UTC 'YYYY-MM-DD HH:MM:SS') or date string -> date in REPORT_TZ."""
+    if not v:
+        return None
+    if len(v) == 10:
+        return date.fromisoformat(v)
+    dt = datetime.strptime(v[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    return dt.astimezone(ZoneInfo(os.environ.get("REPORT_TZ", "Asia/Karachi"))).date()
+
+
+def _days(today: date, v) -> int | None:
+    d = _local_date(v)
+    return (today - d).days if d else None
+
+
+def _plain(body, limit: int = SNIPPET_CHARS) -> str:
+    """Chatter HTML -> one-line plain text, emails and phone numbers redacted, truncated."""
+    text = html.unescape(_TAG.sub(" ", _BLOCK.sub(" ", body or "")))
+    text = _PHONE.sub("[phone]", _EMAIL.sub("[email]", text))
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def _account(r: dict, pmap: dict):
+    """Company name only: an individual partner rolls up to its company, else the lead's company-name field."""
+    p = pmap.get(_id(r["partner_id"]))
+    if p and not p["individual"]:
+        return p["name"]
+    if r.get("partner_name"):
+        return r["partner_name"]
+    return "Individual (name withheld)" if p else None
+
+
+def _deal_domain(stage, include_lost: bool) -> list:
+    open_ = ["&", ("active", "=", True), ("probability", "<", 100)]
+    lost = ["&", ("active", "=", False), ("probability", "=", 0)]
+    dom = [ANY_ACTIVE] + (["|"] + open_ + lost if include_lost else open_)
+    if stage:
+        dom.append(("stage_id", "ilike", str(stage).strip()[:60]))
+    return dom
+
+
+def _last_messages(c: OdooClient, company_id: int, ids: list[int]) -> dict[int, str]:
+    if not ids:
+        return {}
+    rows = c.read_group("mail.message", [("res_id", "in", ids), CONVERSATION], ["date:max"], ["res_id"], company_id)
+    return {g["res_id"]: g.get("date") for g in rows if g.get("res_id")}
+
+
+def _deal(r: dict, pmap: dict, last: dict, today: date, currency: str, include_lost: bool) -> dict:
+    last_msg = last.get(r["id"]) or None
+    out = {"id": r["id"], "name": r["name"], "type": r["type"], "account": _account(r, pmap),
+           "stage": _name(r["stage_id"]), "expected_revenue": r2(r["expected_revenue"]),
+           "probability": r2(r["probability"]), "currency": currency,
+           "salesperson": _name(r["user_id"]), "team": _name(r["team_id"]),
+           "expected_close": r["date_deadline"] or None, "create_date": r["create_date"] or None,
+           "date_last_stage_update": r["date_last_stage_update"] or None, "write_date": r["write_date"] or None,
+           "last_activity_date": last_msg,
+           "next_activity": ({"date": r["activity_date_deadline"] or None, "summary": r["activity_summary"] or None}
+                             if r["activity_date_deadline"] else None),
+           "days_in_stage": _days(today, r["date_last_stage_update"] or r["create_date"]),
+           "days_since_last_activity": _days(today, last_msg or r["create_date"]),
+           "last_activity_basis": "message" if last_msg else "created",
+           "active": r["active"]}
+    if include_lost:
+        out["lost"] = not r["active"]
+        out["lost_reason"] = None if r["active"] else _name(r["lost_reason_id"])
+    return out
+
+
+def list_deals(c: OdooClient, company_id: int, today: date, stage=None, include_lost: bool = False,
+               limit: int = 200) -> dict:
+    """Open deals (leads and opportunities), least recently touched first, so stale ones survive the cap."""
+    co = company(company_id)
+    limit = max(1, min(int(limit), DEAL_MAX_ROWS))
+    rows = c.search_read("crm.lead", _deal_domain(stage, include_lost), DEAL_FIELDS, company_id,
+                         order="write_date asc, id asc", limit=min(limit + 1, DEAL_MAX_ROWS))
+    has_more, rows = len(rows) > limit, rows[:limit]
+    pmap = resolve_partners(c, [_id(r["partner_id"]) for r in rows if _id(r["partner_id"])])
+    last = _last_messages(c, company_id, [r["id"] for r in rows])
+    deals = [_deal(r, pmap, last, today, co["currency"], include_lost) for r in rows]
+    deals.sort(key=lambda d: (-(d["days_since_last_activity"] or 0), d["id"]))
+    return {"company": co, "currency": co["currency"], "as_of": today.isoformat(),
+            "filters": {"stage": stage or None, "include_lost": bool(include_lost)},
+            "count": len(deals), "has_more": has_more, "deals": deals}
+
+
+def get_deal(c: OdooClient, company_id: int, today: date, deal_id: int) -> dict:
+    """One deal (open, won or lost) plus its last DEAL_MESSAGES non-empty conversation snippets as plain text."""
+    co = company(company_id)
+    rows = c.search_read("crm.lead", [ANY_ACTIVE, ("id", "=", int(deal_id))], DEAL_FIELDS, company_id, limit=1)
+    if not rows:
+        raise ValueError("Deal not found for this company")
+    r = rows[0]
+    pmap = resolve_partners(c, [_id(r["partner_id"])] if _id(r["partner_id"]) else [])
+    msgs = c.search_read("mail.message", [("res_id", "=", r["id"]), CONVERSATION],
+                         ["date", "message_type", "body"], company_id, order="date desc, id desc",
+                         limit=DEAL_MESSAGE_SCAN)
+    last = {r["id"]: msgs[0]["date"]} if msgs else {}
+    deal = _deal(r, pmap, last, today, co["currency"], True)
+    # Some sent emails keep no body on the message; skip those so the snippets carry text.
+    texts = ({"date": m["date"], "type": m["message_type"], "text": _plain(m["body"])} for m in msgs)
+    deal["recent_messages"] = [m for m in texts if m["text"]][:DEAL_MESSAGES]
+    return {"company": co, "as_of": today.isoformat(), "deal": deal}
 
 
 # ---- ledger: row-level transactions (counterparty names for individuals are never returned) ---------

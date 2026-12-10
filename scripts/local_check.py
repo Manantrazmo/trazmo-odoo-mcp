@@ -51,7 +51,15 @@ def main():
             continue
         cells = []
         for cid in COMPANIES:
-            res = rpc(a.url, tok, "tools/call", {"name": name, "arguments": {"company_id": cid}}).get("result", {})
+            args = {"company_id": cid}
+            if name == "get_deal":  # needs a real deal id: take one from list_deals (skip if none)
+                deals = rpc(a.url, tok, "tools/call", {"name": "list_deals", "arguments": {**args, "limit": 1}})
+                try:
+                    args["deal_id"] = json.loads(deals["result"]["content"][0]["text"])["deals"][0]["id"]
+                except (KeyError, IndexError, ValueError):
+                    cells.append("n/a")
+                    continue
+            res = rpc(a.url, tok, "tools/call", {"name": name, "arguments": args}).get("result", {})
             ok = res and not res.get("isError")
             failures += not ok
             cells.append("ok" if ok else "FAIL")
