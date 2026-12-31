@@ -6,12 +6,25 @@ Claude drafts, a person approves, Odoo sends and logs the email on the lead.
 | | MCP server (Claude talks to it) | Approval command (a person runs it) |
 |---|---|---|
 | Start | `scripts/run_leads_stdio.sh` | `scripts/approve_leads.sh` |
-| Odoo key | the existing read-only key | the sender key |
+| Odoo key | a read-only key | the sender key |
 | Can send | no: no tool, and Odoo refuses the key | yes, one approved draft at a time |
 
 Tools: `draft_lead_email(company_id, lead_id, subject, body)`, `list_lead_emails(status=None)`, `cancel_lead_email(draft_id)`. Lead ids come from `list_deals` in the reporting server. Claude never sees the recipient's address.
 
 ## Set up (once, on the Mac)
+**The read-only user (what Claude uses).** Do not use your own login: a user who can edit leads, contacts, accounting, sales, employees or marketing is refused.
+
+- In Odoo, turn on developer mode. In Settings > Users & Companies > Groups, create the group `Claude Read Only`. On its Access Rights tab add one line: model `Lead` (`crm.lead`), Read ticked, everything else unticked.
+- Create a user such as `Claude Reader` with the basic User role, no app access, and only the companies that may email leads. Add it on the group's Users tab.
+- Log in as that user and create an API key (My Profile > Security). Odoo makes a basic user's key expire, after 90 days at most by default, so set a reminder.
+- Store the key. The reporting server keeps its own login and key:
+```bash
+security add-generic-password -U -s trazmo-leads-mcp -a odoo-read-key -w
+```
+Without this entry, the reporting server's key is used, and `ODOO_LOGIN` below must be that server's login.
+
+**The sender user and the server.**
+
 1. In Odoo, create a sender user. Its name and email are what leads see. Access: **Sales: All Documents**, nothing in Accounting or HR, only the companies that may email leads. Create an API key for it.
 2. Store that key so macOS asks you each time it is used (`-T ""` means no app is trusted). You type it at the prompt:
 ```bash

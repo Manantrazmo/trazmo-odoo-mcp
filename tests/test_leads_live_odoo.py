@@ -99,8 +99,10 @@ def odoo():
 
 @pytest.fixture
 def kit(odoo, tmp_path, monkeypatch):
-    # A bare Odoo lacks the finance/HR models the probe covers in production; probe the ones that exist here.
-    monkeypatch.setattr(base, "MODELS", {m: base.MODELS[m] for m in ("crm.lead", "res.partner")})
+    # Probe every production model this Odoo has. Install hr_holidays, project, sale, account and mass_mailing too for
+    # a realistic check: they decide what an ordinary internal user can write.
+    monkeypatch.setattr(base, "MODELS", {m: s for m, s in base.MODELS.items()
+                                         if odoo("ir.model", "search_count", [("model", "=", m)])})
     monkeypatch.delenv("ODOO_ALLOW_WRITABLE_USER", raising=False)
     store = Store(str(tmp_path / "d.sqlite3"))
     reader = LeadReader(odoo.url, odoo.db, odoo.ro, "Pw-12345678")
