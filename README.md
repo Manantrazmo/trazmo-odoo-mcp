@@ -28,7 +28,7 @@ Replaces an Odoo API key pasted into a scheduled-task prompt: the prompt holds n
 The write-access guard will refuse an admin key. To test anyway, acknowledge it explicitly for that run only, e.g. `ODOO_ALLOW_WRITABLE_USER=1 PORT=8777 ODOO_LOGIN=<login> scripts/run_local.sh`. For anything shared or deployed, use a dedicated Odoo user with read-only access rights instead.
 
 ## Lead emails (separate server)
-`trazmo_leads_mcp` is a second, local-only MCP that lets Claude draft an email to a CRM lead. A person approves each one in a terminal and only then is it sent. This read-only server is unchanged, and the cloud image does not contain the sending code. Setup and controls: [docs/lead-emails.md](docs/lead-emails.md).
+`trazmo_leads_mcp` is a second, local-only MCP that lets Claude draft an email to a CRM lead. A person approves each one in a terminal and only then is it sent. This server stays read-only, and the cloud image does not contain the sending code. Setup and controls: [docs/lead-emails.md](docs/lead-emails.md).
 
 ## Develop & test
 ```bash
