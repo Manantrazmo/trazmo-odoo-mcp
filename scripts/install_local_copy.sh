@@ -7,7 +7,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$HOME/.local/share/trazmo-odoo-mcp"
 mkdir -p "$APP/scripts"
 rm -rf "$APP/src"; cp -R "$ROOT/src" "$APP/src"
-cp "$ROOT/scripts/run_local.sh" "$ROOT/scripts/run_stdio.sh" "$APP/scripts/"
+cp "$ROOT/scripts/run_local.sh" "$ROOT/scripts/run_stdio.sh" "$ROOT/scripts/run_leads_stdio.sh" \
+  "$ROOT/scripts/approve_leads.sh" "$APP/scripts/"
 cp "$ROOT/requirements.txt" "$APP/requirements.txt"
 UV="$(command -v uv || true)"
 if [ ! -x "$APP/.venv/bin/python" ]; then

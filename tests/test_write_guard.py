@@ -8,6 +8,10 @@ from test_http import auth, settings
 from trazmo_odoo_mcp.odoo import MODELS, OdooClient, OdooError, ReadOnlyViolation
 
 
+# Odoo gives every internal user write access to these. Add to this list only for that reason.
+EVERYONE_CAN_WRITE = {"mail.message", "hr.leave", "project.task"}
+
+
 class Spy(OdooClient):
     """Real transport guards, but no network: records what would be sent."""
     def __init__(self, writable=()):
@@ -47,15 +51,23 @@ def test_read_only_odoo_user_runs_and_is_probed_once(monkeypatch):
     c.search_read("account.move", [], ["name"])
     probes = [x for x in c.sent if x[1] == "check_access_rights"]
     assert {m for m, _ in probes} == {m for m, spec in MODELS.items() if spec.probe_write}
-    assert len(probes) == len(MODELS) - 1 and [m for _, m in c.sent].count("search_read") == 2
+    assert len(probes) == len(MODELS) - len(EVERYONE_CAN_WRITE) and [m for _, m in c.sent].count("search_read") == 2
 
 
-def test_mail_message_write_acl_is_not_a_refusal(monkeypatch):
-    # Every internal Odoo user has ACL write on mail.message; that alone must not stop a read-only user.
+def test_write_access_every_internal_user_has_is_not_a_refusal(monkeypatch):
     monkeypatch.delenv("ODOO_ALLOW_WRITABLE_USER", raising=False)
-    c = Spy(writable={"mail.message"})
+    c = Spy(writable=EVERYONE_CAN_WRITE)
     c.search_read("account.move", [], ["name"])
-    assert ("mail.message", "check_access_rights") not in c.sent
+    assert not {m for m, method in c.sent if method == "check_access_rights"} & EVERYONE_CAN_WRITE
+
+
+@pytest.mark.parametrize("model", sorted(set(MODELS) - EVERYONE_CAN_WRITE))
+def test_write_access_to_any_other_model_is_refused(monkeypatch, model):
+    monkeypatch.delenv("ODOO_ALLOW_WRITABLE_USER", raising=False)
+    c = Spy(writable=EVERYONE_CAN_WRITE | {model})
+    with pytest.raises(OdooError, match="can write"):
+        c.search_read("account.move", [], ["name"])
+    assert "search_read" not in [m for _, m in c.sent]
 
 
 def test_flag_acknowledges_a_writable_user(monkeypatch):

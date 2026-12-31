@@ -73,8 +73,10 @@ MODELS: dict[str, ModelSpec] = {
                        (("model", "=", "crm.lead"),), probe_write=False),
     "sale.order": _m("id state amount_total", "company_id"),
     "hr.employee": _m("id department_id active", "company_id"),
-    "hr.leave": _m("id state employee_id employee_id.company_id", "employee_id.company_id"),
-    "project.task": _m("id date_deadline state stage_id", "company_id"),
+    # Not in the write probe either: Odoo's Time Off and To-do apps give every internal user write access to these
+    # two, so probing them refuses every user, however limited. Every other model here is still probed.
+    "hr.leave": _m("id state employee_id employee_id.company_id", "employee_id.company_id", probe_write=False),
+    "project.task": _m("id date_deadline state stage_id", "company_id", probe_write=False),
     "account.loan": _m("id state", "company_id"),
     "mailing.mailing": _m("id state"),
     "social.post": _m("id state"),
