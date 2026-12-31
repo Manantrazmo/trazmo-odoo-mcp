@@ -18,14 +18,20 @@ Tools: `draft_lead_email(company_id, lead_id, subject, body)`, `list_lead_emails
 security add-generic-password -T "" -s trazmo-leads-mcp -a odoo-sender-key -w
 ```
 When macOS asks for access, choose **Allow**, never **Always Allow**. This prompt is what stops an assistant with terminal access from approving its own draft.
-3. Add the server to Claude Code (company ids: 1 Trazmo Pvt Ltd, 2 Trazmo Holdings, 3 Tamkeen Financial):
+3. From the repo folder, install the local copy. It gives the scripts one fixed location, whichever folder you run the next commands from:
 ```bash
-claude mcp add trazmo-leads -e ODOO_LOGIN=<read-only login> -e LEADS_COMPANIES=1,3 -- "$(pwd)/scripts/run_leads_stdio.sh"
+scripts/install_local_copy.sh
 ```
-4. Tell the approval command which user sends:
+4. Add the server to Claude Code (company ids: 1 Trazmo Pvt Ltd, 2 Trazmo Holdings, 3 Tamkeen Financial):
 ```bash
-ODOO_SENDER_LOGIN=<sender login> scripts/approve_leads.sh list
+claude mcp add trazmo-leads --scope user -e ODOO_LOGIN=<read-only login> -e LEADS_COMPANIES=1,3 -- "$HOME/.local/share/trazmo-odoo-mcp/scripts/run_leads_stdio.sh"
 ```
+5. Tell the approval command which user sends:
+```bash
+ODOO_SENDER_LOGIN=<sender login> ~/.local/share/trazmo-odoo-mcp/scripts/approve_leads.sh list
+```
+If `claude mcp list` says `ENOENT: no such file or directory`, the server was added with a wrong path. Run `claude mcp remove trazmo-leads` in the folder where you added it, then repeat steps 3 and 4.
+
 Try it on a staging database first by setting `ODOO_URL` and `ODOO_DB` for both the server and the approval command.
 
 For Claude Desktop, run `scripts/install_local_copy.sh`, then add an entry like `trazmo-odoo` in the README with the command `~/.local/share/trazmo-odoo-mcp/scripts/run_leads_stdio.sh` (full path) and both variables in `env`.
