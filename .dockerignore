@@ -11,3 +11,5 @@ tests/
 deploy.sh
 README.md
 .git
+# The cloud (read-only) image must not contain the code that sends lead emails
+src/trazmo_leads_mcp/

@@ -1,6 +1,7 @@
 # Design note: approved writes for the Odoo MCP
 
-Status: proposal, nothing built. The current server stays read-only and is unaffected.
+Status: proposal, except lead emails, which are built as a separate server following these principles (see
+[lead-emails.md](lead-emails.md)). The current server stays read-only and is unaffected.
 
 ## Goal
 Let Claude *propose* a small set of Odoo changes, and apply one only after a human approves it outside the chat.
